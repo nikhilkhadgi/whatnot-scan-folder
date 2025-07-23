@@ -78,8 +78,7 @@ The PDF shipping order includes:
    - Human-readable date and time (e.g., "Jul 22, 2025 7:27:45 PM")
 
 3. **Professional Styling**
-   - Alternating row colors (beige/white)
-   - Bordered table cells
+   - Clean table format with clear borders
    - Centered alignment
    - Proper spacing for readability
 

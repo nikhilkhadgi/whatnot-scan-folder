@@ -217,7 +217,6 @@ def export_date_to_pdf(data, target_date, output_filename=None):
             # Body styling
             ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
             ('FONTSIZE', (0, 1), (-1, -1), 8),
-            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.beige, colors.white]),
             
             # Grid and borders
             ('GRID', (0, 0), (-1, -1), 1, colors.black),
