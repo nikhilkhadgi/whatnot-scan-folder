@@ -7,8 +7,16 @@ This script displays the contents of the product_files_log.json file in a readab
 
 import json
 import sys
+import os
 from pathlib import Path
 from datetime import datetime
+from reportlab.lib.pagesizes import letter, A4
+from reportlab.lib import colors
+from reportlab.lib.units import inch
+from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.enums import TA_CENTER, TA_LEFT
+from PIL import Image as PILImage
 
 def load_log_data(log_file="product_files_log.json"):
     """Load and return log data"""
@@ -66,6 +74,173 @@ def display_summary(data):
         for date, count in sorted(dates.items()):
             print(f"  {date}: {count} files")
 
+def get_available_dates(data):
+    """Get list of available dates from the data"""
+    dates = set()
+    for entry in data:
+        date = entry.get('date')
+        if date and date != 'Unknown':
+            dates.add(date)
+    return sorted(list(dates))
+
+def resize_image_for_pdf(image_path, max_width=1.5*inch, max_height=1.5*inch):
+    """Resize image to fit in PDF table cell while maintaining aspect ratio"""
+    try:
+        if not os.path.exists(image_path):
+            return None
+        
+        with PILImage.open(image_path) as img:
+            # Calculate the scaling factor
+            width_ratio = max_width / img.width
+            height_ratio = max_height / img.height
+            scale_factor = min(width_ratio, height_ratio)
+            
+            new_width = img.width * scale_factor
+            new_height = img.height * scale_factor
+            
+            # Create reportlab Image object
+            return Image(image_path, width=new_width, height=new_height)
+    except Exception as e:
+        print(f"⚠️  Could not process image {image_path}: {e}")
+        return None
+
+def export_date_to_pdf(data, target_date, output_filename=None):
+    """Export data for a specific date to PDF with images"""
+    
+    # Filter data for the target date
+    filtered_data = [entry for entry in data if entry.get('date') == target_date]
+    
+    if not filtered_data:
+        print(f"❌ No data found for date: {target_date}")
+        return False
+    
+    # Sort by time
+    filtered_data.sort(key=lambda x: x.get('time', ''))
+    
+    # Generate output filename if not provided
+    if not output_filename:
+        # Create output directory if it doesn't exist
+        output_dir = Path("output")
+        output_dir.mkdir(exist_ok=True)
+        
+        safe_date = target_date.replace('-', '')
+        output_filename = output_dir / f"shipping_order_{safe_date}.pdf"
+    
+    try:
+        # Create PDF document
+        doc = SimpleDocTemplate(str(output_filename), pagesize=A4,
+                              rightMargin=0.5*inch, leftMargin=0.5*inch,
+                              topMargin=1*inch, bottomMargin=0.5*inch)
+        
+        # Styles
+        styles = getSampleStyleSheet()
+        title_style = ParagraphStyle(
+            'CustomTitle',
+            parent=styles['Heading1'],
+            fontSize=16,
+            spaceAfter=30,
+            alignment=TA_CENTER
+        )
+        
+        # Build document content
+        story = []
+        
+        # Title
+        title = Paragraph(f"Shipping Order - {target_date}", title_style)
+        story.append(title)
+        
+        # Summary info
+        summary_text = f"Total: {len(filtered_data)}"
+        summary = Paragraph(summary_text, styles['Normal'])
+        story.append(summary)
+        story.append(Spacer(1, 20))
+        
+        # Prepare table data
+        table_data = []
+        
+        # Table headers
+        headers = ['Item#', 'Image', 'Date & Time']
+        table_data.append(headers)
+        
+        # Add data rows
+        for i, entry in enumerate(filtered_data, 1):
+            row = []
+            
+            # Item number
+            row.append(str(entry.get('item_number', 'N/A')))
+            
+            # Image
+            image_path = entry.get('file_path')
+            if image_path and os.path.exists(image_path):
+                img = resize_image_for_pdf(image_path)
+                if img:
+                    row.append(img)
+                else:
+                    row.append("Image\nNot Available")
+            else:
+                row.append("Image\nNot Found")
+            
+            # Human readable date and time
+            date_str = entry.get('date', 'N/A')
+            time_str = entry.get('time', 'N/A')
+            if date_str != 'N/A' and time_str != 'N/A':
+                # Format as "Jul 23, 2025\n7:27:45 PM"
+                try:
+                    date_obj = datetime.strptime(date_str, '%Y-%m-%d').date()
+                    time_obj = datetime.strptime(time_str, '%H:%M:%S').time()
+                    
+                    formatted_date = date_obj.strftime('%b %d, %Y')
+                    formatted_time = time_obj.strftime('%I:%M:%S %p').lstrip('0')
+                    
+                    datetime_str = f"{formatted_date}\n{formatted_time}"
+                except ValueError:
+                    datetime_str = f"{date_str}\n{time_str}"
+            else:
+                datetime_str = f"{date_str}\n{time_str}"
+            
+            row.append(datetime_str)
+            
+            table_data.append(row)
+        
+        # Create table
+        table = Table(table_data, colWidths=[1*inch, 2*inch, 1.5*inch])
+        
+        # Table style
+        table.setStyle(TableStyle([
+            # Header styling
+            ('BACKGROUND', (0, 0), (-1, 0), colors.grey),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
+            ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, 0), 10),
+            
+            # Body styling
+            ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
+            ('FONTSIZE', (0, 1), (-1, -1), 8),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.beige, colors.white]),
+            
+            # Grid and borders
+            ('GRID', (0, 0), (-1, -1), 1, colors.black),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            
+            # Padding
+            ('TOPPADDING', (0, 0), (-1, -1), 6),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+        ]))
+        
+        story.append(table)
+        
+        # Build PDF
+        doc.build(story)
+        
+        print(f"✅ PDF shipping order generated: {output_filename}")
+        print(f"📊 Exported {len(filtered_data)} items for date {target_date}")
+        return True
+        
+    except Exception as e:
+        print(f"❌ Error generating PDF: {e}")
+        return False
+
 def main():
     """Main function"""
     log_file = "product_files_log.json"
@@ -92,8 +267,9 @@ def main():
     print("2. Show summary only")
     print("3. Show latest 5 entries")
     print("4. Search by item number")
+    print("5. Export shipping order (PDF)")
     
-    choice = input("\nSelect option (1-4): ").strip()
+    choice = input("\nSelect option (1-5): ").strip()
     
     if choice == "1":
         print("\n" + "=" * 50)
@@ -129,6 +305,46 @@ def main():
         except ValueError:
             print("❌ Invalid item number")
             return 1
+            
+    elif choice == "5":
+        # Export shipping order
+        available_dates = get_available_dates(data)
+        
+        if not available_dates:
+            print("❌ No valid dates found in the data")
+            return 1
+        
+        print(f"\n📅 Available dates:")
+        for i, date in enumerate(available_dates, 1):
+            count = len([entry for entry in data if entry.get('date') == date])
+            print(f"  {i}. {date} ({count} files)")
+        
+        try:
+            date_choice = input(f"\nSelect date (1-{len(available_dates)}): ").strip()
+            date_index = int(date_choice) - 1
+            
+            if date_index < 0 or date_index >= len(available_dates):
+                print("❌ Invalid date selection")
+                return 1
+            
+            selected_date = available_dates[date_index]
+            
+            print(f"\n📄 Generating PDF shipping order for {selected_date}...")
+            
+            success = export_date_to_pdf(data, selected_date)
+            
+            if success:
+                print("🎉 Export completed successfully!")
+            else:
+                print("❌ Export failed")
+                return 1
+                
+        except ValueError:
+            print("❌ Invalid selection")
+            return 1
+        except KeyboardInterrupt:
+            print("\n🛑 Export cancelled")
+            return 0
     else:
         print("❌ Invalid option")
         return 1
