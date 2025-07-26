@@ -83,6 +83,73 @@ def get_available_dates(data):
             dates.add(date)
     return sorted(list(dates))
 
+def find_missing_items(data, target_date):
+    """Find missing product items for a specific date"""
+    # Filter data for the target date
+    filtered_data = [entry for entry in data if entry.get('date') == target_date]
+    
+    if not filtered_data:
+        print(f"❌ No data found for date: {target_date}")
+        return
+    
+    # Get all item numbers for the date
+    item_numbers = [entry.get('item_number') for entry in filtered_data if entry.get('item_number')]
+    
+    if not item_numbers:
+        print(f"❌ No valid item numbers found for date: {target_date}")
+        return
+    
+    # Sort and find the range
+    item_numbers.sort()
+    min_item = min(item_numbers)
+    max_item = max(item_numbers)
+    
+    # Find missing items in the range
+    all_items = set(range(min_item, max_item + 1))
+    present_items = set(item_numbers)
+    missing_items = sorted(list(all_items - present_items))
+    
+    # Display results
+    print(f"\n🔍 MISSING ITEMS ANALYSIS for {target_date}")
+    print("=" * 50)
+    print(f"📊 Item Range:        {min_item} - {max_item}")
+    print(f"📦 Total Expected:    {max_item - min_item + 1}")
+    print(f"✅ Items Present:     {len(present_items)}")
+    print(f"❌ Items Missing:     {len(missing_items)}")
+    
+    if missing_items:
+        print(f"\n🚨 Missing Item Numbers:")
+        # Group consecutive numbers for better readability
+        ranges = []
+        start = missing_items[0]
+        end = start
+        
+        for i in range(1, len(missing_items)):
+            if missing_items[i] == end + 1:
+                end = missing_items[i]
+            else:
+                if start == end:
+                    ranges.append(str(start))
+                else:
+                    ranges.append(f"{start}-{end}")
+                start = missing_items[i]
+                end = start
+        
+        # Add the last range
+        if start == end:
+            ranges.append(str(start))
+        else:
+            ranges.append(f"{start}-{end}")
+        
+        print(f"   {', '.join(ranges)}")
+        
+        # Show completion percentage
+        completion_rate = (len(present_items) / len(all_items)) * 100
+        print(f"\n📈 Completion Rate:   {completion_rate:.1f}%")
+    else:
+        print(f"\n✅ No missing items! All items from {min_item} to {max_item} are present.")
+        print(f"🎉 100% completion rate!")
+
 def resize_image_for_pdf(image_path, max_width=1.5*inch, max_height=1.5*inch):
     """Resize image to fit in PDF table cell while maintaining aspect ratio"""
     try:
@@ -267,8 +334,9 @@ def main():
     print("3. Show latest 5 entries")
     print("4. Search by item number")
     print("5. Export shipping order (PDF)")
+    print("6. Find missing items for date")
     
-    choice = input("\nSelect option (1-5): ").strip()
+    choice = input("\nSelect option (1-6): ").strip()
     
     if choice == "1":
         print("\n" + "=" * 50)
@@ -343,6 +411,37 @@ def main():
             return 1
         except KeyboardInterrupt:
             print("\n🛑 Export cancelled")
+            return 0
+            
+    elif choice == "6":
+        # Find missing items for date
+        available_dates = get_available_dates(data)
+        
+        if not available_dates:
+            print("❌ No valid dates found in the data")
+            return 1
+        
+        print(f"\n📅 Available dates:")
+        for i, date in enumerate(available_dates, 1):
+            count = len([entry for entry in data if entry.get('date') == date])
+            print(f"  {i}. {date} ({count} files)")
+        
+        try:
+            date_choice = input(f"\nSelect date to analyze (1-{len(available_dates)}): ").strip()
+            date_index = int(date_choice) - 1
+            
+            if date_index < 0 or date_index >= len(available_dates):
+                print("❌ Invalid date selection")
+                return 1
+            
+            selected_date = available_dates[date_index]
+            find_missing_items(data, selected_date)
+                
+        except ValueError:
+            print("❌ Invalid selection")
+            return 1
+        except KeyboardInterrupt:
+            print("\n🛑 Analysis cancelled")
             return 0
     else:
         print("❌ Invalid option")
