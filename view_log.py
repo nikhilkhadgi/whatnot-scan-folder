@@ -150,29 +150,81 @@ def find_missing_items(data, target_date):
         print(f"\n✅ No missing items! All items from {min_item} to {max_item} are present.")
         print(f"🎉 100% completion rate!")
 
-def resize_image_for_pdf(image_path, max_width=1.5*inch, max_height=1.5*inch):
-    """Resize image to fit in PDF table cell while maintaining aspect ratio"""
+def resize_image_for_pdf(image_path, max_width=300, max_height=200):
+    """Use original image with minimal processing for maximum quality"""
     try:
-        if not os.path.exists(image_path):
-            return None
+        from PIL import Image
+        from reportlab.platypus import Image as ReportLabImage
+        import shutil
         
-        with PILImage.open(image_path) as img:
-            # Calculate the scaling factor
-            width_ratio = max_width / img.width
-            height_ratio = max_height / img.height
-            scale_factor = min(width_ratio, height_ratio)
+        # Check file size first - if it's reasonable, use original
+        file_size = os.path.getsize(image_path) / (1024 * 1024)  # Size in MB
+        
+        # For files under 5MB, use original image directly
+        if file_size < 5.0:
+            # Copy original to temp location (no processing)
+            temp_path = f"/tmp/pdf_original_{os.path.basename(image_path)}"
+            shutil.copy2(image_path, temp_path)
             
-            new_width = img.width * scale_factor
-            new_height = img.height * scale_factor
+            # Get original dimensions for proper scaling
+            with Image.open(image_path) as img:
+                orig_width, orig_height = img.size
+                
+                # Scale down only if image is extremely large
+                if orig_width > max_width or orig_height > max_height:
+                    aspect = orig_width / orig_height
+                    if orig_width > orig_height:
+                        new_width = min(max_width, orig_width)
+                        new_height = new_width / aspect
+                    else:
+                        new_height = min(max_height, orig_height)
+                        new_width = new_height * aspect
+                else:
+                    new_width, new_height = orig_width, orig_height
             
-            # Create reportlab Image object
-            return Image(image_path, width=new_width, height=new_height)
+            return ReportLabImage(temp_path, width=new_width, height=new_height)
+        
+        # For larger files, minimal processing with highest quality
+        with Image.open(image_path) as img:
+            # Only convert if absolutely necessary
+            if img.mode in ('RGBA', 'LA', 'P'):
+                img = img.convert('RGB')
+            
+            width, height = img.size
+            aspect = width / height
+            
+            # Only resize if image is much larger than display area
+            if width > max_width * 2 or height > max_height * 2:
+                if width > height:
+                    new_width = max_width
+                    new_height = new_width / aspect
+                else:
+                    new_height = max_height
+                    new_width = new_height * aspect
+                
+                # Use highest quality resampling
+                img = img.resize((int(new_width), int(new_height)), Image.Resampling.LANCZOS)
+            else:
+                new_width, new_height = width, height
+            
+            # Save with maximum quality - use original format if possible
+            temp_path = f"/tmp/pdf_hq_{os.path.basename(image_path)}"
+            
+            # Determine best format
+            original_format = img.format or 'PNG'
+            if original_format.upper() in ['JPEG', 'JPG']:
+                img.save(temp_path, "JPEG", quality=100, optimize=False, subsampling=0)
+            else:
+                img.save(temp_path, "PNG", optimize=False, compress_level=0)
+            
+            return ReportLabImage(temp_path, width=new_width, height=new_height)
+            
     except Exception as e:
         print(f"⚠️  Could not process image {image_path}: {e}")
         return None
 
 def export_date_to_pdf(data, target_date, output_filename=None):
-    """Export data for a specific date to PDF with images"""
+    """Export data for a specific date to PDF with images and missing items analysis"""
     
     # Filter data for the target date
     filtered_data = [entry for entry in data if entry.get('date') == target_date]
@@ -184,6 +236,28 @@ def export_date_to_pdf(data, target_date, output_filename=None):
     # Sort by time
     filtered_data.sort(key=lambda x: x.get('time', ''))
     
+    # Analyze missing items
+    print("🔍 Analyzing missing items...")
+    item_numbers = []
+    for entry in filtered_data:
+        item_num = entry.get('item_number')
+        if item_num and isinstance(item_num, int):
+            item_numbers.append(item_num)
+    
+    found_items = set(item_numbers)
+    missing_items = []
+    total_range_items = len(filtered_data)  # Default to found items
+    
+    if item_numbers:
+        min_item = min(item_numbers)
+        max_item = max(item_numbers)
+        complete_range = set(range(min_item, max_item + 1))
+        missing_items = sorted(list(complete_range - found_items))
+        total_range_items = len(complete_range)
+        
+        if missing_items:
+            print(f"📋 Found {len(missing_items)} missing items in range {min_item}-{max_item}")
+    
     # Generate output filename if not provided
     if not output_filename:
         # Create output directory if it doesn't exist
@@ -194,6 +268,8 @@ def export_date_to_pdf(data, target_date, output_filename=None):
         output_filename = output_dir / f"shipping_order_{safe_date}.pdf"
     
     try:
+        print("📄 Setting up PDF document...")
+        
         # Create PDF document
         doc = SimpleDocTemplate(str(output_filename), pagesize=A4,
                               rightMargin=0.5*inch, leftMargin=0.5*inch,
@@ -216,64 +292,104 @@ def export_date_to_pdf(data, target_date, output_filename=None):
         title = Paragraph(f"Shipping Order - {target_date}", title_style)
         story.append(title)
         
-        # Summary info
-        summary_text = f"Total: {len(filtered_data)}"
+        # Enhanced summary info with missing items
+        if missing_items:
+            summary_text = f"Found: {len(filtered_data)} | Missing: {len(missing_items)} | Total Range: {total_range_items}"
+        else:
+            summary_text = f"Total: {len(filtered_data)} (Complete - No Missing Items)"
+            
         summary = Paragraph(summary_text, styles['Normal'])
         story.append(summary)
         story.append(Spacer(1, 20))
         
-        # Prepare table data
+        print("🖼️ Processing images and building table...")
+        
+        # Prepare table data with missing items
         table_data = []
         
         # Table headers
         headers = ['Item#', 'Image', 'Date & Time']
         table_data.append(headers)
         
-        # Add data rows
-        for i, entry in enumerate(filtered_data, 1):
+        # Create combined list of found and missing items
+        combined_items = []
+        
+        # Add found items
+        for entry in filtered_data:
+            combined_items.append({
+                'type': 'found',
+                'item_number': entry.get('item_number'),
+                'entry': entry
+            })
+        
+        # Add missing items
+        for missing_num in missing_items:
+            combined_items.append({
+                'type': 'missing',
+                'item_number': missing_num,
+                'entry': None
+            })
+        
+        # Sort all items by item number
+        combined_items.sort(key=lambda x: x.get('item_number', 0))
+        
+        # Process all items
+        for i, item in enumerate(combined_items, 1):
+            if i % 10 == 0:  # Progress update every 10 items
+                print(f"📷 Processing item {i}/{len(combined_items)}...")
+            
             row = []
             
             # Item number
-            row.append(str(entry.get('item_number', 'N/A')))
+            row.append(str(item['item_number'] or 'N/A'))
             
-            # Image
-            image_path = entry.get('file_path')
-            if image_path and os.path.exists(image_path):
-                img = resize_image_for_pdf(image_path)
-                if img:
-                    row.append(img)
+            if item['type'] == 'missing':
+                # Missing item row
+                row.append("❌ MISSING")
+                row.append("Not Found")
+            else:
+                # Found item row
+                entry = item['entry']
+                
+                # Image
+                image_path = entry.get('file_path')
+                if image_path and os.path.exists(image_path):
+                    img = resize_image_for_pdf(image_path)
+                    if img:
+                        row.append(img)
+                    else:
+                        row.append("Image\nNot Available")
                 else:
-                    row.append("Image\nNot Available")
-            else:
-                row.append("Image\nNot Found")
-            
-            # Human readable date and time
-            date_str = entry.get('date', 'N/A')
-            time_str = entry.get('time', 'N/A')
-            if date_str != 'N/A' and time_str != 'N/A':
-                # Format as "Jul 23, 2025\n7:27:45 PM"
-                try:
-                    date_obj = datetime.strptime(date_str, '%Y-%m-%d').date()
-                    time_obj = datetime.strptime(time_str, '%H:%M:%S').time()
-                    
-                    formatted_date = date_obj.strftime('%b %d, %Y')
-                    formatted_time = time_obj.strftime('%I:%M:%S %p').lstrip('0')
-                    
-                    datetime_str = f"{formatted_date}\n{formatted_time}"
-                except ValueError:
+                    row.append("Image\nNot Found")
+                
+                # Human readable date and time
+                date_str = entry.get('date', 'N/A')
+                time_str = entry.get('time', 'N/A')
+                if date_str != 'N/A' and time_str != 'N/A':
+                    try:
+                        date_obj = datetime.strptime(date_str, '%Y-%m-%d').date()
+                        time_obj = datetime.strptime(time_str, '%H:%M:%S').time()
+                        
+                        formatted_date = date_obj.strftime('%b %d, %Y')
+                        formatted_time = time_obj.strftime('%I:%M:%S %p').lstrip('0')
+                        
+                        datetime_str = f"{formatted_date}\n{formatted_time}"
+                    except ValueError:
+                        datetime_str = f"{date_str}\n{time_str}"
+                else:
                     datetime_str = f"{date_str}\n{time_str}"
-            else:
-                datetime_str = f"{date_str}\n{time_str}"
-            
-            row.append(datetime_str)
+                
+                row.append(datetime_str)
             
             table_data.append(row)
         
-        # Create table
-        table = Table(table_data, colWidths=[1*inch, 2*inch, 1.5*inch])
+        print("📋 Building PDF table with missing items...")
         
-        # Table style
-        table.setStyle(TableStyle([
+        # Create table with larger image column for original quality images
+        table = Table(table_data, colWidths=[0.7*inch, 3.2*inch, 1.5*inch])
+        
+        # Table style optimized for high-quality images and missing items
+        table_style = [
             # Header styling
             ('BACKGROUND', (0, 0), (-1, 0), colors.grey),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
@@ -289,18 +405,35 @@ def export_date_to_pdf(data, target_date, output_filename=None):
             ('GRID', (0, 0), (-1, -1), 1, colors.black),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
             
-            # Padding
-            ('TOPPADDING', (0, 0), (-1, -1), 6),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
-        ]))
+            # Generous padding for high-quality images
+            ('TOPPADDING', (0, 0), (-1, -1), 10),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 10),
+            ('LEFTPADDING', (0, 0), (-1, -1), 6),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+        ]
+        
+        # Add highlighting for missing items
+        if missing_items:
+            for i, item in enumerate(combined_items, 1):  # +1 for header row
+                if item['type'] == 'missing':
+                    # Light red background for missing items
+                    table_style.append(('BACKGROUND', (0, i), (-1, i), colors.mistyrose))
+                    table_style.append(('TEXTCOLOR', (0, i), (-1, i), colors.red))
+        
+        table.setStyle(TableStyle(table_style))
         
         story.append(table)
+        
+        print("💾 Generating final PDF...")
         
         # Build PDF
         doc.build(story)
         
         print(f"✅ PDF shipping order generated: {output_filename}")
-        print(f"📊 Exported {len(filtered_data)} items for date {target_date}")
+        if missing_items:
+            print(f"📊 Exported {len(filtered_data)} found items + {len(missing_items)} missing items = {total_range_items} total items for date {target_date}")
+        else:
+            print(f"📊 Exported {len(filtered_data)} items for date {target_date} (Complete - No missing items)")
         return True
         
     except Exception as e:
