@@ -3,7 +3,7 @@
 Downloads Folder Monitor Script
 
 This script continuously monitors the Downloads folder for new image files
-matching the pattern "YYYYMMDD-HHMMSS-product-XXX.png" and logs them to a JSON file.
+matching the pattern "seller-#XXX-YYYYMMDD-HHMMSS.png" and logs them to a JSON file.
 
 Author: GitHub Copilot
 Date: 2025-07-22
@@ -21,7 +21,7 @@ from watchdog.events import FileSystemEventHandler
 class DownloadMonitor(FileSystemEventHandler):
     def __init__(self, log_file="product_files_log.json"):
         self.log_file = Path(log_file)
-        self.pattern = re.compile(r'^(\d{8})-(\d{6})-product-(\d+)\.png$')
+        self.pattern = re.compile(r'^([^-]+)-#(\d+)-(\d{8})-(\d{6})\.png$')
         self.ensure_log_file_exists()
     
     def ensure_log_file_exists(self):
@@ -37,7 +37,7 @@ class DownloadMonitor(FileSystemEventHandler):
         if not match:
             return None
         
-        date_str, time_str, item_number = match.groups()
+        seller_name, item_number, date_str, time_str = match.groups()
         
         # Parse date and time
         try:
@@ -46,6 +46,7 @@ class DownloadMonitor(FileSystemEventHandler):
             
             return {
                 'filename': filename,
+                'seller': seller_name,
                 'date': date_obj.strftime('%Y-%m-%d'),
                 'time': time_obj.strftime('%H:%M:%S'),
                 'date_raw': date_str,
@@ -82,7 +83,7 @@ class DownloadMonitor(FileSystemEventHandler):
             log_data.append(file_info)
             self.save_log_data(log_data)
             print(f"✓ Logged new file: {file_info['filename']}")
-            print(f"  Date: {file_info['date']}, Time: {file_info['time']}, Item: {file_info['item_number']}")
+            print(f"  Seller: {file_info['seller']}, Date: {file_info['date']}, Time: {file_info['time']}, Item: {file_info['item_number']}")
         else:
             print(f"⚠ File already in log: {file_info['filename']}")
     
@@ -166,7 +167,7 @@ def main():
         observer.start()
         print("🚀 Started monitoring... Press Ctrl+C to stop")
         print(f"📄 Log file: {log_file_path}")
-        print("🎯 Looking for files matching pattern: YYYYMMDD-HHMMSS-product-XXX.png")
+        print("🎯 Looking for files matching pattern: seller-#XXX-YYYYMMDD-HHMMSS.png")
         
         try:
             while True:

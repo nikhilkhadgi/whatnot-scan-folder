@@ -41,6 +41,7 @@ def format_entry(entry, index):
     print(f"\n📁 Entry #{index + 1}")
     print("-" * 30)
     print(f"Filename:     {entry.get('filename', 'N/A')}")
+    print(f"Seller:       {entry.get('seller', 'Unknown')}")
     print(f"Date:         {entry.get('date', 'N/A')}")
     print(f"Time:         {entry.get('time', 'N/A')}")
     print(f"Item Number:  {entry.get('item_number', 'N/A')}")
@@ -83,43 +84,50 @@ def get_available_dates(data):
             dates.add(date)
     return sorted(list(dates))
 
-def find_missing_items(data, target_date):
-    """Find missing product items for a specific date"""
-    # Filter data for the target date
-    filtered_data = [entry for entry in data if entry.get('date') == target_date]
+def find_missing_items_by_seller(data, target_date, seller_name):
+    """Find missing product items for a specific date and seller"""
     
-    if not filtered_data:
-        print(f"❌ No data found for date: {target_date}")
-        return
+    # Filter data for the target date and seller
+    seller_data = [entry for entry in data 
+                   if entry.get('date') == target_date and entry.get('seller', 'Unknown') == seller_name]
     
-    # Get all item numbers for the date
-    item_numbers = [entry.get('item_number') for entry in filtered_data if entry.get('item_number')]
+    if not seller_data:
+        print(f"❌ No data found for seller '{seller_name}' on date: {target_date}")
+        return []
+    
+    # Extract item numbers
+    item_numbers = []
+    for entry in seller_data:
+        item_num = entry.get('item_number')
+        if item_num and isinstance(item_num, int):
+            item_numbers.append(item_num)
     
     if not item_numbers:
-        print(f"❌ No valid item numbers found for date: {target_date}")
-        return
+        print(f"⚠️  No valid item numbers found for seller '{seller_name}' on {target_date}")
+        return []
     
-    # Sort and find the range
-    item_numbers.sort()
+    # Find the range and missing items
     min_item = min(item_numbers)
     max_item = max(item_numbers)
     
-    # Find missing items in the range
     all_items = set(range(min_item, max_item + 1))
     present_items = set(item_numbers)
+    
+    # Find missing items in the range
     missing_items = sorted(list(all_items - present_items))
     
-    # Display results
-    print(f"\n🔍 MISSING ITEMS ANALYSIS for {target_date}")
-    print("=" * 50)
-    print(f"📊 Item Range:        {min_item} - {max_item}")
-    print(f"📦 Total Expected:    {max_item - min_item + 1}")
-    print(f"✅ Items Present:     {len(present_items)}")
-    print(f"❌ Items Missing:     {len(missing_items)}")
+    print(f"\n🔍 MISSING ITEMS ANALYSIS for {seller_name} on {target_date}")
+    print("=" * 60)
+    print(f"🏷️  Seller:           {seller_name}")
+    print(f"📅 Date:             {target_date}")
+    print(f"� Items Found:      {len(item_numbers)}")
+    print(f"🔢 Range:            {min_item} - {max_item}")
+    print(f"📊 Total in Range:   {len(all_items)}")
+    print(f"❌ Items Missing:    {len(missing_items)}")
     
     if missing_items:
-        print(f"\n🚨 Missing Item Numbers:")
-        # Group consecutive numbers for better readability
+        print(f"\n� Missing Items List:")
+        # Group consecutive missing items for cleaner display
         ranges = []
         start = missing_items[0]
         end = start
@@ -129,26 +137,64 @@ def find_missing_items(data, target_date):
                 end = missing_items[i]
             else:
                 if start == end:
-                    ranges.append(str(start))
+                    ranges.append(f"#{start}")
                 else:
-                    ranges.append(f"{start}-{end}")
+                    ranges.append(f"#{start}-#{end}")
                 start = missing_items[i]
                 end = start
         
         # Add the last range
         if start == end:
-            ranges.append(str(start))
+            ranges.append(f"#{start}")
         else:
-            ranges.append(f"{start}-{end}")
+            ranges.append(f"#{start}-#{end}")
         
-        print(f"   {', '.join(ranges)}")
-        
-        # Show completion percentage
-        completion_rate = (len(present_items) / len(all_items)) * 100
-        print(f"\n📈 Completion Rate:   {completion_rate:.1f}%")
+        # Print ranges in groups of 10
+        for i in range(0, len(ranges), 10):
+            group = ranges[i:i+10]
+            print(f"   {', '.join(group)}")
     else:
-        print(f"\n✅ No missing items! All items from {min_item} to {max_item} are present.")
-        print(f"🎉 100% completion rate!")
+        print(f"\n✅ No missing items! All items from #{min_item} to #{max_item} are present for {seller_name}.")
+    
+    return missing_items
+
+def get_sellers_for_date(data, target_date):
+    """Get list of unique sellers for a specific date"""
+    sellers = set()
+    for entry in data:
+        if entry.get('date') == target_date:
+            seller = entry.get('seller')
+            if seller:
+                sellers.add(seller)
+            else:
+                # Handle entries without seller information (old format)
+                sellers.add('Unknown')
+    return sorted(list(sellers))
+
+def find_missing_items(data, target_date):
+    """Find missing product items for a specific date - now shows per seller"""
+    # Filter data for the target date
+    filtered_data = [entry for entry in data if entry.get('date') == target_date]
+    
+    if not filtered_data:
+        print(f"❌ No data found for date: {target_date}")
+        return
+    
+    # Get sellers for this date
+    sellers = get_sellers_for_date(data, target_date)
+    
+    if not sellers:
+        print(f"❌ No sellers found for date: {target_date}")
+        return
+    
+    print(f"\n🔍 MISSING ITEMS ANALYSIS by SELLER for {target_date}")
+    print("=" * 70)
+    print(f"📅 Date: {target_date}")
+    print(f"� Found {len(sellers)} seller(s): {', '.join(sellers)}")
+    
+    # Analyze each seller separately
+    for seller in sellers:
+        find_missing_items_by_seller(data, target_date, seller)
 
 def resize_image_for_pdf(image_path, max_width=300, max_height=200):
     """Use original image with minimal processing for maximum quality"""
@@ -223,8 +269,8 @@ def resize_image_for_pdf(image_path, max_width=300, max_height=200):
         print(f"⚠️  Could not process image {image_path}: {e}")
         return None
 
-def export_date_to_pdf(data, target_date, output_filename=None):
-    """Export data for a specific date to PDF with images and missing items analysis"""
+def export_date_to_pdf_by_seller(data, target_date, output_dir=None):
+    """Export separate PDFs for each seller for a specific date"""
     
     # Filter data for the target date
     filtered_data = [entry for entry in data if entry.get('date') == target_date]
@@ -233,20 +279,57 @@ def export_date_to_pdf(data, target_date, output_filename=None):
         print(f"❌ No data found for date: {target_date}")
         return False
     
-    # Sort by time
-    filtered_data.sort(key=lambda x: x.get('time', ''))
+    # Get sellers for this date
+    sellers = get_sellers_for_date(data, target_date)
     
-    # Analyze missing items
-    print("🔍 Analyzing missing items...")
+    if not sellers:
+        print(f"❌ No sellers found for date: {target_date}")
+        return False
+    
+    # Create output directory if not provided
+    if not output_dir:
+        output_dir = Path("output")
+        output_dir.mkdir(exist_ok=True)
+    
+    print(f"📊 Found {len(sellers)} seller(s) for {target_date}: {', '.join(sellers)}")
+    print(f"📄 Generating separate PDFs for each seller...")
+    
+    success_count = 0
+    
+    # Generate PDF for each seller
+    for seller in sellers:
+        success = export_seller_date_to_pdf(data, target_date, seller, output_dir)
+        if success:
+            success_count += 1
+    
+    print(f"\n✅ Successfully generated {success_count}/{len(sellers)} PDF(s)")
+    return success_count == len(sellers)
+
+def export_seller_date_to_pdf(data, target_date, seller_name, output_dir=None):
+    """Export PDF for a specific seller and date with missing items analysis"""
+    
+    # Filter data for the target date and seller
+    seller_data = [entry for entry in data 
+                   if entry.get('date') == target_date and entry.get('seller', 'Unknown') == seller_name]
+    
+    if not seller_data:
+        print(f"❌ No data found for seller '{seller_name}' on date: {target_date}")
+        return False
+    
+    # Sort by item number
+    seller_data.sort(key=lambda x: x.get('item_number', 0))
+    
+    # Analyze missing items for this seller
+    print(f"🔍 Analyzing missing items for {seller_name}...")
     item_numbers = []
-    for entry in filtered_data:
+    for entry in seller_data:
         item_num = entry.get('item_number')
         if item_num and isinstance(item_num, int):
             item_numbers.append(item_num)
     
     found_items = set(item_numbers)
     missing_items = []
-    total_range_items = len(filtered_data)  # Default to found items
+    total_range_items = len(seller_data)  # Default to found items
     
     if item_numbers:
         min_item = min(item_numbers)
@@ -256,19 +339,20 @@ def export_date_to_pdf(data, target_date, output_filename=None):
         total_range_items = len(complete_range)
         
         if missing_items:
-            print(f"📋 Found {len(missing_items)} missing items in range {min_item}-{max_item}")
+            print(f"📋 Found {len(missing_items)} missing items for {seller_name} in range {min_item}-{max_item}")
     
-    # Generate output filename if not provided
-    if not output_filename:
-        # Create output directory if it doesn't exist
+    # Create output directory if not provided
+    if not output_dir:
         output_dir = Path("output")
         output_dir.mkdir(exist_ok=True)
-        
-        safe_date = target_date.replace('-', '')
-        output_filename = output_dir / f"shipping_order_{safe_date}.pdf"
+    
+    # Generate output filename
+    safe_date = target_date.replace('-', '')
+    safe_seller = seller_name.replace(' ', '_').replace('/', '_')
+    output_filename = Path(output_dir) / f"shipping_order_{safe_seller}_{safe_date}.pdf"
     
     try:
-        print("📄 Setting up PDF document...")
+        print(f"📄 Creating PDF for {seller_name}...")
         
         # Create PDF document
         doc = SimpleDocTemplate(str(output_filename), pagesize=A4,
@@ -288,26 +372,26 @@ def export_date_to_pdf(data, target_date, output_filename=None):
         # Build document content
         story = []
         
-        # Title
-        title = Paragraph(f"Shipping Order - {target_date}", title_style)
+        # Title with seller name and date on same line
+        title = Paragraph(f"Shipping Order - {seller_name} - {target_date}", title_style)
         story.append(title)
         
         # Enhanced summary info with missing items
         if missing_items:
-            summary_text = f"Found: {len(filtered_data)} | Missing: {len(missing_items)} | Total Range: {total_range_items}"
+            summary_text = f"Seller: {seller_name} | Found: {len(seller_data)} | Missing: {len(missing_items)} | Total Range: {total_range_items}"
         else:
-            summary_text = f"Total: {len(filtered_data)} (Complete - No Missing Items)"
+            summary_text = f"Seller: {seller_name} | Total: {len(seller_data)} (Complete - No Missing Items)"
             
         summary = Paragraph(summary_text, styles['Normal'])
         story.append(summary)
         story.append(Spacer(1, 20))
         
-        print("🖼️ Processing images and building table...")
+        print(f"🖼️ Processing {len(seller_data)} images for {seller_name}...")
         
         # Prepare table data with missing items
         table_data = []
         
-        # Table headers
+        # Table headers (removed seller column since it's the same for all items)
         headers = ['Item#', 'Image', 'Date & Time']
         table_data.append(headers)
         
@@ -315,7 +399,7 @@ def export_date_to_pdf(data, target_date, output_filename=None):
         combined_items = []
         
         # Add found items
-        for entry in filtered_data:
+        for entry in seller_data:
             combined_items.append({
                 'type': 'found',
                 'item_number': entry.get('item_number'),
@@ -336,20 +420,21 @@ def export_date_to_pdf(data, target_date, output_filename=None):
         # Process all items
         for i, item in enumerate(combined_items, 1):
             if i % 10 == 0:  # Progress update every 10 items
-                print(f"📷 Processing item {i}/{len(combined_items)}...")
+                print(f"📷 Processing item {i}/{len(combined_items)} for {seller_name}...")
             
             row = []
             
-            # Item number
-            row.append(str(item['item_number'] or 'N/A'))
-            
             if item['type'] == 'missing':
                 # Missing item row
+                row.append(str(item['item_number'] or 'N/A'))  # Item number
                 row.append("❌ MISSING")
                 row.append("Not Found")
             else:
                 # Found item row
                 entry = item['entry']
+                
+                # Item number
+                row.append(str(item['item_number'] or 'N/A'))
                 
                 # Image
                 image_path = entry.get('file_path')
@@ -383,9 +468,9 @@ def export_date_to_pdf(data, target_date, output_filename=None):
             
             table_data.append(row)
         
-        print("📋 Building PDF table with missing items...")
+        print(f"📋 Building PDF table for {seller_name}...")
         
-        # Create table with larger image column for original quality images
+        # Create table (adjusted column widths without seller column)
         table = Table(table_data, colWidths=[0.7*inch, 3.2*inch, 1.5*inch])
         
         # Table style optimized for high-quality images and missing items
@@ -424,21 +509,38 @@ def export_date_to_pdf(data, target_date, output_filename=None):
         
         story.append(table)
         
-        print("💾 Generating final PDF...")
+        print(f"💾 Generating PDF for {seller_name}...")
         
         # Build PDF
         doc.build(story)
         
-        print(f"✅ PDF shipping order generated: {output_filename}")
+        print(f"✅ PDF generated for {seller_name}: {output_filename}")
         if missing_items:
-            print(f"📊 Exported {len(filtered_data)} found items + {len(missing_items)} missing items = {total_range_items} total items for date {target_date}")
+            print(f"📊 Exported {len(seller_data)} found items + {len(missing_items)} missing items = {total_range_items} total items")
         else:
-            print(f"📊 Exported {len(filtered_data)} items for date {target_date} (Complete - No missing items)")
+            print(f"📊 Exported {len(seller_data)} items (Complete - No missing items)")
+        
         return True
         
     except Exception as e:
-        print(f"❌ Error generating PDF: {e}")
+        print(f"❌ Error generating PDF for {seller_name}: {e}")
         return False
+
+def export_date_to_pdf(data, target_date, output_filename=None):
+    """Export data for a specific date to PDF with images and missing items analysis - DEPRECATED
+    
+    This function is deprecated. Use export_date_to_pdf_by_seller() instead for per-seller PDFs.
+    """
+    print("⚠️  WARNING: export_date_to_pdf() is deprecated.")
+    print("📄 Use export_date_to_pdf_by_seller() for generating separate PDFs per seller.")
+    
+    # For backward compatibility, call the new function
+    if output_filename:
+        output_dir = Path(output_filename).parent
+    else:
+        output_dir = None
+    
+    return export_date_to_pdf_by_seller(data, target_date, output_dir)
 
 def main():
     """Main function"""

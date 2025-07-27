@@ -34,7 +34,7 @@ class DownloadMonitorHandler(FileSystemEventHandler):
             documents_path.mkdir(exist_ok=True)
             log_file = documents_path / "product_files_log.json"
         self.log_file = Path(log_file)
-        self.pattern = re.compile(r'^(\d{8})-(\d{6})-product-(\d+)\.png$')
+        self.pattern = re.compile(r'^([^-]+)-#(\d+)-(\d{8})-(\d{6})\.png$')
         self.ensure_log_file_exists()
     
     def ensure_log_file_exists(self):
@@ -49,7 +49,7 @@ class DownloadMonitorHandler(FileSystemEventHandler):
         if not match:
             return None
         
-        date_str, time_str, item_number = match.groups()
+        seller_name, item_number, date_str, time_str = match.groups()
         
         try:
             date_obj = datetime.strptime(date_str, '%Y%m%d').date()
@@ -57,6 +57,7 @@ class DownloadMonitorHandler(FileSystemEventHandler):
             
             return {
                 'filename': filename,
+                'seller': seller_name,
                 'date': date_obj.strftime('%Y-%m-%d'),
                 'time': time_obj.strftime('%H:%M:%S'),
                 'date_raw': date_str,
@@ -260,7 +261,7 @@ class ProductMonitorGUI:
         
         # Instructions
         instructions = ttk.Label(monitor_frame, 
-                               text=f"The monitor watches your Downloads folder ({self.downloads_path}) for files matching: YYYYMMDD-HHMMSS-product-XXX.png",
+                               text=f"The monitor watches your Downloads folder ({self.downloads_path}) for files matching: seller-#XXX-YYYYMMDD-HHMMSS.png",
                                wraplength=800, justify='center')
         instructions.pack(pady=10)
     
@@ -308,16 +309,18 @@ class ProductMonitorGUI:
         table_frame.pack(fill='both', expand=True, padx=10, pady=10)
         
         # Treeview for data display
-        columns = ('Item #', 'Date', 'Time', 'Filename', 'Path')
+        columns = ('Seller', 'Item #', 'Date', 'Time', 'Filename', 'Path')
         self.tree = ttk.Treeview(table_frame, columns=columns, show='headings', height=15)
         
         # Configure columns
+        self.tree.heading('Seller', text='Seller')
         self.tree.heading('Item #', text='Item #')
         self.tree.heading('Date', text='Date')
         self.tree.heading('Time', text='Time')
         self.tree.heading('Filename', text='Filename')
         self.tree.heading('Path', text='Path')
         
+        self.tree.column('Seller', width=100)
         self.tree.column('Item #', width=80)
         self.tree.column('Date', width=100)
         self.tree.column('Time', width=80)
@@ -400,11 +403,13 @@ class ProductMonitorGUI:
         documents_path = Path.home() / "Documents" / "ProductMonitor"
         self.export_info_text.insert('1.0', 
             "PDF Export Information:\n\n"
-            "• Generates professional shipping orders with product images\n"
+            "• Generates separate PDF shipping orders for each seller\n"
+            "• Each PDF contains items for one seller with missing items analysis\n"
             "• Includes item numbers, timestamps, and embedded photos\n"
             f"• Files are saved to: {documents_path / 'output'}\n"
-            "• Images are automatically resized for optimal PDF layout\n\n"
-            "Select a date and click 'Generate PDF' to create a shipping order.\n")
+            "• Images are automatically resized for optimal PDF layout\n"
+            "• File naming: shipping_order_[seller]_[date].pdf\n\n"
+            "Select a date and click 'Generate PDF' to create seller-specific shipping orders.\n")
         self.export_info_text.config(state='disabled')
     
     def load_log_data(self):
@@ -501,6 +506,7 @@ class ProductMonitorGUI:
         # Add filtered data
         for entry in self.filtered_data:
             values = (
+                entry.get('seller', 'Unknown'),  # Handle missing seller field
                 entry.get('item_number', 'N/A'),
                 entry.get('date', 'N/A'),
                 entry.get('time', 'N/A'),
@@ -588,7 +594,7 @@ class ProductMonitorGUI:
         pass
     
     def run_missing_items_analysis(self):
-        """Run missing items analysis for selected date"""
+        """Run missing items analysis for selected date - now shows per seller"""
         selected_date = self.analysis_date_var.get()
         if not selected_date:
             messagebox.showwarning("Warning", "Please select a date to analyze")
@@ -604,64 +610,110 @@ class ProductMonitorGUI:
             self.analysis_text.insert('end', f"❌ No data found for date: {selected_date}")
             return
         
-        # Get item numbers
-        item_numbers = [entry.get('item_number') for entry in filtered_data if entry.get('item_number')]
+        # Get sellers for this date
+        sellers = set()
+        for entry in filtered_data:
+            seller = entry.get('seller')
+            if seller:
+                sellers.add(seller)
+            else:
+                # Handle entries without seller information (old format)
+                sellers.add('Unknown')
+        sellers = sorted(list(sellers))
         
-        if not item_numbers:
-            self.analysis_text.insert('end', f"❌ No valid item numbers found for date: {selected_date}")
+        if not sellers:
+            self.analysis_text.insert('end', f"❌ No sellers found for date: {selected_date}")
             return
         
-        # Sort and find the range
-        item_numbers.sort()
-        min_item = min(item_numbers)
-        max_item = max(item_numbers)
+        # Display header
+        result_text = f"🔍 MISSING ITEMS ANALYSIS by SELLER for {selected_date}\n"
+        result_text += "=" * 70 + "\n"
+        result_text += f"📅 Date: {selected_date}\n"
+        result_text += f"🏪 Found {len(sellers)} seller(s): {', '.join(sellers)}\n\n"
         
-        # Find missing items
-        all_items = set(range(min_item, max_item + 1))
-        present_items = set(item_numbers)
-        missing_items = sorted(list(all_items - present_items))
+        # Analyze each seller separately
+        total_found = 0
+        total_missing = 0
         
-        # Display results
-        result_text = f"🔍 MISSING ITEMS ANALYSIS for {selected_date}\n"
-        result_text += "=" * 50 + "\n"
-        result_text += f"📊 Item Range:        {min_item} - {max_item}\n"
-        result_text += f"📦 Total Expected:    {max_item - min_item + 1}\n"
-        result_text += f"✅ Items Present:     {len(present_items)}\n"
-        result_text += f"❌ Items Missing:     {len(missing_items)}\n\n"
-        
-        if missing_items:
-            result_text += "🚨 Missing Item Numbers:\n"
+        for seller in sellers:
+            # Filter data for this seller
+            seller_data = [entry for entry in filtered_data 
+                          if entry.get('seller', 'Unknown') == seller]
             
-            # Group consecutive numbers
-            ranges = []
-            start = missing_items[0]
-            end = start
+            # Get item numbers for this seller
+            item_numbers = []
+            for entry in seller_data:
+                item_num = entry.get('item_number')
+                if item_num and isinstance(item_num, int):
+                    item_numbers.append(item_num)
             
-            for i in range(1, len(missing_items)):
-                if missing_items[i] == end + 1:
-                    end = missing_items[i]
-                else:
-                    if start == end:
-                        ranges.append(str(start))
+            if not item_numbers:
+                result_text += f"🏷️  {seller}:\n"
+                result_text += f"   ❌ No valid item numbers found\n\n"
+                continue
+            
+            # Find the range and missing items for this seller
+            min_item = min(item_numbers)
+            max_item = max(item_numbers)
+            
+            all_items = set(range(min_item, max_item + 1))
+            present_items = set(item_numbers)
+            missing_items = sorted(list(all_items - present_items))
+            
+            total_found += len(present_items)
+            total_missing += len(missing_items)
+            
+            # Display results for this seller
+            result_text += f"🏷️  {seller}:\n"
+            result_text += f"   � Range: #{min_item} - #{max_item}\n"
+            result_text += f"   ✅ Found: {len(present_items)}\n"
+            result_text += f"   ❌ Missing: {len(missing_items)}\n"
+            
+            if missing_items:
+                # Group consecutive numbers
+                ranges = []
+                start = missing_items[0]
+                end = start
+                
+                for i in range(1, len(missing_items)):
+                    if missing_items[i] == end + 1:
+                        end = missing_items[i]
                     else:
-                        ranges.append(f"{start}-{end}")
-                    start = missing_items[i]
-                    end = start
-            
-            # Add the last range
-            if start == end:
-                ranges.append(str(start))
+                        if start == end:
+                            ranges.append(f"#{start}")
+                        else:
+                            ranges.append(f"#{start}-#{end}")
+                        start = missing_items[i]
+                        end = start
+                
+                # Add the last range
+                if start == end:
+                    ranges.append(f"#{start}")
+                else:
+                    ranges.append(f"#{start}-#{end}")
+                
+                result_text += f"   📋 Missing: {', '.join(ranges[:10])}"  # Show first 10 ranges
+                if len(ranges) > 10:
+                    result_text += f" ... ({len(ranges)-10} more)"
+                result_text += "\n"
+                
+                # Show completion percentage
+                completion_rate = (len(present_items) / len(all_items)) * 100
+                result_text += f"   📈 Completion: {completion_rate:.1f}%\n"
             else:
-                ranges.append(f"{start}-{end}")
+                result_text += f"   ✅ Complete! No missing items\n"
             
-            result_text += f"   {', '.join(ranges)}\n\n"
-            
-            # Show completion percentage
-            completion_rate = (len(present_items) / len(all_items)) * 100
-            result_text += f"📈 Completion Rate:   {completion_rate:.1f}%\n"
-        else:
-            result_text += f"✅ No missing items! All items from {min_item} to {max_item} are present.\n"
-            result_text += "🎉 100% completion rate!\n"
+            result_text += "\n"
+        
+        # Overall summary
+        result_text += "📊 OVERALL SUMMARY:\n"
+        result_text += "=" * 25 + "\n"
+        result_text += f"🏪 Total Sellers: {len(sellers)}\n"
+        result_text += f"✅ Total Found Items: {total_found}\n"
+        result_text += f"❌ Total Missing Items: {total_missing}\n"
+        if total_found + total_missing > 0:
+            overall_completion = (total_found / (total_found + total_missing)) * 100
+            result_text += f"📈 Overall Completion: {overall_completion:.1f}%\n"
         
         self.analysis_text.insert('end', result_text)
     
@@ -687,7 +739,7 @@ class ProductMonitorGUI:
         threading.Thread(target=self._export_pdf_background, args=(selected_date,), daemon=True).start()
     
     def _export_pdf_background(self, selected_date):
-        """Background PDF export process with progress updates"""
+        """Background PDF export process with progress updates - now generates per-seller PDFs"""
         try:
             # Filter data for the target date first to get count
             filtered_data = [entry for entry in self.log_data if entry.get('date') == selected_date]
@@ -700,23 +752,51 @@ class ProductMonitorGUI:
                 self.root.after(0, lambda: self._pdf_export_error("No data found for selected date"))
                 return
             
+            # Get sellers for this date
+            sellers = set()
+            for entry in filtered_data:
+                seller = entry.get('seller')
+                if seller:
+                    sellers.add(seller)
+                else:
+                    # Handle entries without seller information (old format)
+                    sellers.add('Unknown')
+            sellers = sorted(list(sellers))
+            
+            if not sellers:
+                self.root.after(0, lambda: self._pdf_export_error("No sellers found for selected date"))
+                return
+            
+            self.root.after(0, lambda: self._update_pdf_progress(f"👥 Found {len(sellers)} seller(s): {', '.join(sellers)}\n"))
+            self.root.after(0, lambda: self._update_pdf_progress("📄 Generating separate PDFs for each seller...\n"))
+            
             # Use Documents folder for output
             documents_path = Path.home() / "Documents" / "ProductMonitor"
             documents_path.mkdir(exist_ok=True)
             output_dir = documents_path / "output"
             output_dir.mkdir(exist_ok=True)
             
-            safe_date = selected_date.replace('-', '')
-            output_filename = output_dir / f"shipping_order_{safe_date}.pdf"
+            # Generate PDF for each seller
+            success_count = 0
+            generated_files = []
             
-            # Custom PDF export with progress tracking
-            success = self._export_pdf_with_progress(filtered_data, selected_date, str(output_filename))
+            for i, seller in enumerate(sellers, 1):
+                self.root.after(0, lambda s=seller, idx=i, total=len(sellers): 
+                               self._update_pdf_progress(f"📋 Processing seller {idx}/{total}: {s}...\n"))
+                
+                success = self._export_seller_pdf_with_progress(filtered_data, selected_date, seller, str(output_dir))
+                if success:
+                    success_count += 1
+                    safe_date = selected_date.replace('-', '')
+                    safe_seller = seller.replace(' ', '_').replace('/', '_')
+                    filename = f"shipping_order_{safe_seller}_{safe_date}.pdf"
+                    generated_files.append(filename)
             
             # Update UI on main thread
-            if success:
-                self.root.after(0, lambda: self._pdf_export_success(selected_date, str(output_filename)))
+            if success_count > 0:
+                self.root.after(0, lambda: self._pdf_export_success_multiple(selected_date, success_count, len(sellers), generated_files, str(output_dir)))
             else:
-                self.root.after(0, lambda: self._pdf_export_error("Export failed"))
+                self.root.after(0, lambda: self._pdf_export_error("All PDF exports failed"))
                 
         except Exception as e:
             self.root.after(0, lambda: self._pdf_export_error(str(e)))
@@ -729,8 +809,84 @@ class ProductMonitorGUI:
         self.export_info_text.config(state='disabled')
         self.root.update_idletasks()  # Force GUI update
     
+    def _export_seller_pdf_with_progress(self, filtered_data, target_date, seller_name, output_dir):
+        """Export PDF for a specific seller with progress updates"""
+        try:
+            # Filter data for this seller
+            seller_data = [entry for entry in filtered_data 
+                          if entry.get('seller', 'Unknown') == seller_name]
+            
+            if not seller_data:
+                self.root.after(0, lambda: self._update_pdf_progress(f"❌ No data found for seller {seller_name}\n"))
+                return False
+            
+            # Sort by item number
+            seller_data.sort(key=lambda x: x.get('item_number', 0))
+            
+            # Analyze missing items for this seller
+            self.root.after(0, lambda: self._update_pdf_progress(f"🔍 Analyzing missing items for {seller_name}...\n"))
+            
+            item_numbers = []
+            for entry in seller_data:
+                item_num = entry.get('item_number')
+                if item_num and isinstance(item_num, int):
+                    item_numbers.append(item_num)
+            
+            found_items = set(item_numbers)
+            missing_items = []
+            total_range_items = len(seller_data)
+            
+            if item_numbers:
+                min_item = min(item_numbers)
+                max_item = max(item_numbers)
+                complete_range = set(range(min_item, max_item + 1))
+                missing_items = sorted(list(complete_range - found_items))
+                total_range_items = len(complete_range)
+                
+                if missing_items:
+                    self.root.after(0, lambda: self._update_pdf_progress(f"📋 Found {len(missing_items)} missing items for {seller_name}\n"))
+            
+            # Import view_log functions
+            from view_log import export_seller_date_to_pdf
+            
+            # Generate PDF using the view_log function
+            success = export_seller_date_to_pdf(filtered_data, target_date, seller_name, output_dir)
+            
+            if success:
+                self.root.after(0, lambda: self._update_pdf_progress(f"✅ PDF generated for {seller_name}\n"))
+            else:
+                self.root.after(0, lambda: self._update_pdf_progress(f"❌ Failed to generate PDF for {seller_name}\n"))
+            
+            return success
+            
+        except Exception as e:
+            self.root.after(0, lambda: self._update_pdf_progress(f"❌ Error generating PDF for {seller_name}: {str(e)}\n"))
+            return False
+
+    def _pdf_export_success_multiple(self, selected_date, success_count, total_count, generated_files, output_dir):
+        """Handle successful PDF export for multiple sellers"""
+        self.export_info_text.config(state='normal')
+        self.export_info_text.insert('end', f"\n🎉 PDF Export Complete!\n")
+        self.export_info_text.insert('end', f"✅ Generated {success_count}/{total_count} PDFs for {selected_date}\n\n")
+        
+        self.export_info_text.insert('end', f"📁 Output folder: {output_dir}\n")
+        self.export_info_text.insert('end', f"📄 Generated files:\n")
+        
+        for filename in generated_files:
+            self.export_info_text.insert('end', f"  • {filename}\n")
+        
+        self.export_info_text.insert('end', f"\n💡 Each PDF contains items for one seller with missing items analysis.\n")
+        self.export_info_text.config(state='disabled')
+        self.export_info_text.see('end')
+        
+        # Success message box
+        messagebox.showinfo("PDF Export Complete", 
+                           f"Successfully generated {success_count} PDF(s) for {selected_date}!\n\n"
+                           f"Location: {output_dir}\n\n"
+                           f"Files: {', '.join(generated_files)}")
+
     def _export_pdf_with_progress(self, filtered_data, target_date, output_filename):
-        """Export PDF with progress updates and missing items analysis"""
+        """DEPRECATED: Export PDF with progress updates - use per-seller export instead"""
         try:
             from reportlab.lib.pagesizes import A4
             from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle

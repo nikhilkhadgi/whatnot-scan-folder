@@ -6,16 +6,16 @@ This script continuously monitors your Downloads folder for new image files matc
 
 The script looks for PNG files with the following naming pattern:
 ```
-YYYYMMDD-HHMMSS-product-XXX.png
+seller-#XXX-YYYYMMDD-HHMMSS.png
 ```
 
-Example: `20250722-192745-product-357.png`
+Example: `madsluxe-#455-20250726-143022.png`
 
 Where:
-- `YYYYMMDD`: Date (e.g., 20250722)
-- `HHMMSS`: Time (e.g., 192745)
-- `product`: Literal string "product"
-- `XXX`: Item number (e.g., 357)
+- `seller`: Seller name (e.g., madsluxe)
+- `#XXX`: Item number with # prefix (e.g., #455)
+- `YYYYMMDD`: Date (e.g., 20250726)
+- `HHMMSS`: Time (e.g., 143022)
 
 ## Features
 
