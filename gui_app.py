@@ -1207,7 +1207,7 @@ class ProductMonitorGUI:
         selection = self.tree.selection()
         if selection:
             item = self.tree.item(selection[0])
-            file_path = item['values'][4]  # Path is the 5th column
+            file_path = item['values'][5]  # Path is the 6th column (index 5)
             
             if file_path and file_path != 'N/A' and Path(file_path).exists():
                 if sys.platform == "darwin":  # macOS
