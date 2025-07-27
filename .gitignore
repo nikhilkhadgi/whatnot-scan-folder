@@ -1,5 +1,5 @@
 # Output and log files
-output/*
+output/
 product_files_log.json
 
 # Python
@@ -33,9 +33,10 @@ MANIFEST
 
 # Virtual environments
 .env
-.venv
+.venv/
 env/
 venv/
+venv_app/
 ENV/
 env.bak/
 venv.bak/
@@ -89,15 +90,31 @@ $RECYCLE.BIN/
 *.backup
 *.old
 
-# Test files
+# Test files and development artifacts
 test_*.png
 test_*.jpg
 test_*.jpeg
+test_*.py
+*_test.py
+*.pyc
 
 # Build artifacts
 *.dmg
 *.app
 *.exe
+
+# Development and distribution files
+app_distribution_guide.py
+create_icon.py
+compress_pdf.py
+web_gui.py
+launch_*.sh
+create_dmg.sh
+
+# Development documentation (keep USER_GUIDE.md and README.md)
+MONITORING_FIX.md
+FILE_PERMISSIONS_FIX.md
+EXPORT_GUIDE.md
 
 # PyInstaller warnings and cross-reference files
 warn-*.txt
